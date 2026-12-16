@@ -1,0 +1,104 @@
+#version 440
+
+layout(local_size_x = 128, local_size_y = 1, local_size_z = 1) in;
+
+layout(std140, binding = 0) uniform Params {
+    uvec4 counts;
+    vec4 physics;
+    vec4 source;
+    vec4 sourceShape;
+    uvec4 routing;
+};
+
+struct CellGpu {
+    uvec4 neighboursAndFlags;
+    vec4 centerAndDepth;
+};
+
+struct SourceGpu {
+    vec4 corners[4];
+    vec4 parameters;
+    vec4 boundingCone;
+};
+
+layout(std430, binding = 1) readonly buffer GeometryBuffer {
+    CellGpu cells[];
+};
+layout(std430, binding = 2) buffer StateBuffer {
+    vec4 state[];
+};
+layout(std430, binding = 3) readonly buffer SourceBuffer {
+    SourceGpu scheduledSources[];
+};
+layout(std430, binding = 4) buffer MaximumBuffer {
+    float maximumAbsoluteSurface[];
+};
+layout(std430, binding = 5) readonly buffer ActiveCellBuffer {
+    uint activeCells[];
+};
+
+uint cellIndex()
+{
+    uint groupIndex = gl_WorkGroupID.y * counts.y + gl_WorkGroupID.x;
+    return groupIndex * gl_WorkGroupSize.x + gl_LocalInvocationID.x;
+}
+
+bool insideSphericalTriangle(vec3 point, vec3 first, vec3 second, vec3 third)
+{
+    float firstOrientation = dot(cross(first, second), third);
+    float secondOrientation = dot(cross(second, third), first);
+    float thirdOrientation = dot(cross(third, first), second);
+    if (abs(firstOrientation) < 1.0e-10
+        || abs(secondOrientation) < 1.0e-10
+        || abs(thirdOrientation) < 1.0e-10) {
+        return false;
+    }
+
+    const float tolerance = 1.0e-7;
+    return sign(firstOrientation) * dot(cross(first, second), point)
+               >= -tolerance
+           && sign(secondOrientation) * dot(cross(second, third), point)
+                  >= -tolerance
+           && sign(thirdOrientation) * dot(cross(third, first), point)
+                  >= -tolerance;
+}
+
+bool insideSource(vec3 point, SourceGpu sourceBlock)
+{
+    vec3 first = sourceBlock.corners[0].xyz;
+    vec3 second = sourceBlock.corners[1].xyz;
+    vec3 third = sourceBlock.corners[2].xyz;
+    vec3 fourth = sourceBlock.corners[3].xyz;
+    return insideSphericalTriangle(point, first, second, third)
+           || insideSphericalTriangle(point, first, third, fourth);
+}
+
+void main()
+{
+    uint workIndex = cellIndex();
+    if (workIndex >= routing.y)
+        return;
+    uint index = activeCells[workIndex];
+
+    vec3 point = cells[index].centerAndDepth.xyz;
+    uint sourceCount = uint(max(sourceShape.y, 0.0) + 0.5);
+    float displacement = 0.0;
+    for (uint sourceIndex = 0u; sourceIndex < sourceCount; ++sourceIndex) {
+        SourceGpu sourceBlock = scheduledSources[sourceIndex];
+        if (sourceBlock.boundingCone.w > -1.0
+            && dot(point, sourceBlock.boundingCone.xyz)
+                   < sourceBlock.boundingCone.w) {
+            continue;
+        }
+        if (insideSource(point, sourceBlock))
+            displacement += sourceBlock.parameters.x;
+    }
+    if (displacement == 0.0)
+        return;
+
+    float surface = state[index].x + displacement;
+    state[index].x = surface;
+    uint globalIndex = cells[index].neighboursAndFlags.w & 0x7fffffffu;
+    maximumAbsoluteSurface[globalIndex] = max(
+        maximumAbsoluteSurface[globalIndex], abs(surface));
+}

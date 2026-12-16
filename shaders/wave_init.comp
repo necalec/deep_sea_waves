@@ -1,0 +1,62 @@
+#version 440
+
+layout(local_size_x = 128, local_size_y = 1, local_size_z = 1) in;
+
+layout(std140, binding = 0) uniform Params {
+    uvec4 counts;
+    vec4 physics;
+    vec4 source;
+    vec4 sourceShape;
+    uvec4 routing;
+};
+
+struct CellGpu {
+    uvec4 neighboursAndFlags;
+    vec4 centerAndDepth;
+};
+
+layout(std430, binding = 1) readonly buffer GeometryBuffer {
+    CellGpu cells[];
+};
+layout(std430, binding = 2) writeonly buffer StateBuffer {
+    vec4 state[];
+};
+layout(std430, binding = 3) writeonly buffer StageBuffer {
+    vec4 stageState[];
+};
+layout(std430, binding = 4) writeonly buffer MaximumBuffer {
+    float maximumAbsoluteSurface[];
+};
+
+uint cellIndex()
+{
+    uint groupIndex = gl_WorkGroupID.y * counts.y + gl_WorkGroupID.x;
+    return groupIndex * gl_WorkGroupSize.x + gl_LocalInvocationID.x;
+}
+
+void main()
+{
+    uint index = cellIndex();
+    if (index >= counts.x)
+        return;
+
+    float eta = 0.0;
+    if (abs(source.w) > 0.0) {
+        float cosine = clamp(dot(cells[index].centerAndDepth.xyz,
+                                 source.xyz),
+                             -1.0,
+                             1.0);
+        float angle = acos(cosine);
+        float radius = max(sourceShape.x, 1.0e-6);
+        if (angle < radius) {
+            const float pi = 3.14159265358979323846;
+            eta = source.w * 0.5 * (1.0 + cos(pi * angle / radius));
+        }
+    }
+
+    vec4 initialState = vec4(eta, 0.0, 0.0, 0.0);
+    state[index] = initialState;
+    stageState[index] = initialState;
+    uint globalIndex = cells[index].neighboursAndFlags.w & 0x7fffffffu;
+    maximumAbsoluteSurface[globalIndex] = abs(eta);
+}

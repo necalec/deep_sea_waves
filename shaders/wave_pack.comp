@@ -1,0 +1,112 @@
+#version 440
+
+layout(local_size_x = 128, local_size_y = 1, local_size_z = 1) in;
+
+layout(std140, binding = 0) uniform Params {
+    uvec4 counts;
+    vec4 physics;
+    vec4 source;
+    vec4 sourceShape;
+    uvec4 routing;
+};
+
+layout(std430, binding = 1) readonly buffer StateBuffer {
+    vec4 state[];
+};
+layout(std430, binding = 2) readonly buffer MaximumBuffer {
+    float maximumAbsoluteSurface[];
+};
+layout(r32f, binding = 3) writeonly uniform image2D displayImage;
+
+struct CellGpu {
+    uvec4 neighboursAndFlags;
+    vec4 centerAndDepth;
+};
+
+layout(std430, binding = 4) readonly buffer GeometryBuffer {
+    CellGpu cells[];
+};
+layout(std430, binding = 5) buffer FieldStatisticsBuffer {
+    uvec4 fieldMaximumBits;
+};
+layout(std430, binding = 6) readonly buffer ActiveCellBuffer {
+    uint activeCells[];
+};
+layout(std430, binding = 7) readonly buffer GlobalToCompactBuffer {
+    uint globalToCompact[];
+};
+
+shared uint currentMaximumBits[128];
+shared uint historicalMaximumBits[128];
+
+uint cellIndex()
+{
+    uint groupIndex = gl_WorkGroupID.y * counts.y + gl_WorkGroupID.x;
+    return groupIndex * gl_WorkGroupSize.x + gl_LocalInvocationID.x;
+}
+
+void main()
+{
+    uint workIndex = cellIndex();
+    const bool fullPack = routing.z != 0u;
+    const bool valid = fullPack ? workIndex < routing.x
+                                : workIndex < routing.y;
+    uint compactIndex = 0xffffffffu;
+    uint globalIndex = 0u;
+    bool wet = false;
+    if (valid) {
+        if (fullPack) {
+            globalIndex = workIndex;
+            compactIndex = globalToCompact[globalIndex];
+            wet = compactIndex != 0xffffffffu;
+        } else {
+            compactIndex = activeCells[workIndex];
+            globalIndex = cells[compactIndex].neighboursAndFlags.w
+                          & 0x7fffffffu;
+            wet = true;
+        }
+    }
+    float currentMaximum = 0.0;
+    float historicalMaximum = 0.0;
+    if (valid) {
+        uint textureWidth = counts.z;
+        ivec2 coordinate = ivec2(int(globalIndex % textureWidth),
+                                 int(globalIndex / textureWidth));
+        const float value = wet
+                                ? (counts.w == 0u
+                                       ? state[compactIndex].x
+                                       : maximumAbsoluteSurface[globalIndex])
+                                : 3.0e30;
+        imageStore(displayImage, coordinate, vec4(value, 0.0, 0.0, 1.0));
+
+        if (wet) {
+            currentMaximum = abs(state[compactIndex].x);
+            historicalMaximum = maximumAbsoluteSurface[globalIndex];
+            if (isnan(currentMaximum) || isinf(currentMaximum))
+                currentMaximum = 0.0;
+            if (isnan(historicalMaximum) || isinf(historicalMaximum)
+                || historicalMaximum < 0.0) {
+                historicalMaximum = 0.0;
+            }
+        }
+    }
+
+    const uint lane = gl_LocalInvocationID.x;
+    currentMaximumBits[lane] = floatBitsToUint(currentMaximum);
+    historicalMaximumBits[lane] = floatBitsToUint(historicalMaximum);
+    barrier();
+    for (uint offset = 64u; offset > 0u; offset >>= 1u) {
+        if (lane < offset) {
+            currentMaximumBits[lane] = max(currentMaximumBits[lane],
+                                           currentMaximumBits[lane + offset]);
+            historicalMaximumBits[lane] = max(
+                historicalMaximumBits[lane],
+                historicalMaximumBits[lane + offset]);
+        }
+        barrier();
+    }
+    if (lane == 0u) {
+        atomicMax(fieldMaximumBits.x, currentMaximumBits[0]);
+        atomicMax(fieldMaximumBits.y, historicalMaximumBits[0]);
+    }
+}

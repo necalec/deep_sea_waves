@@ -1,0 +1,38 @@
+#version 440
+
+layout(local_size_x = 128, local_size_y = 1, local_size_z = 1) in;
+
+layout(std140, binding = 0) uniform Params {
+    uvec4 counts;
+    vec4 physics;
+    vec4 source;
+    vec4 sourceShape;
+    uvec4 routing;
+};
+
+layout(std430, binding = 1) readonly buffer StateBuffer {
+    vec4 state[];
+};
+layout(std430, binding = 2) readonly buffer MareographCellBuffer {
+    uint mareographCells[];
+};
+layout(r32f, binding = 3) writeonly uniform image2D mareographSamples;
+
+uint sampleIndex()
+{
+    uint groupIndex = gl_WorkGroupID.y * counts.y + gl_WorkGroupID.x;
+    return groupIndex * gl_WorkGroupSize.x + gl_LocalInvocationID.x;
+}
+
+void main()
+{
+    uint index = sampleIndex();
+    if (index >= routing.w)
+        return;
+
+    uint compactCell = mareographCells[index];
+    float value = compactCell < counts.x
+                      ? state[compactCell].x
+                      : uintBitsToFloat(0x7fc00000u);
+    imageStore(mareographSamples, ivec2(int(index), 0), vec4(value));
+}

@@ -1,0 +1,47 @@
+<RCC>
+    <qresource prefix="/deep_sea_waves">
+        <file>assets/deep_sea_waves_icon.png</file>
+        <file>qml/main.qml</file>
+        <file>qml/AppMenuBar.qml</file>
+        <file>qml/AppButton.qml</file>
+        <file>qml/AppTitleBar.qml</file>
+        <file>qml/CoordinatePanel.qml</file>
+        <file>qml/DepthLegend.qml</file>
+        <file>qml/GlobeControls.qml</file>
+        <file>qml/GlobeContextMenu.qml</file>
+        <file>qml/GlobeInfoPanel.qml</file>
+        <file>qml/GlobeViewport.qml</file>
+        <file>qml/HoverCoordinateBadge.qml</file>
+        <file>qml/HelpInfoDialog.qml</file>
+        <file>qml/RefinementWidget.qml</file>
+        <file>qml/LoadingOverlay.qml</file>
+        <file>qml/MareographEditor.qml</file>
+        <file>qml/NotificationToast.qml</file>
+        <file>qml/ProjectFileDialogs.qml</file>
+        <file>qml/SourceBlockEditOverlay.qml</file>
+        <file>qml/SourceBlockEditor.qml</file>
+        <file>qml/SourceBlockDiscardDialog.qml</file>
+        <file>qml/WindowResizeHandles.qml</file>
+        <file>qml/WaveSimulationPanel.qml</file>
+        <file>qml/WaveResultPanel.qml</file>
+        <file>qml/MareographReadingsPanel.qml</file>
+        <file>qml/WaveHeightLegend.qml</file>
+        <file>shaders/icosphere.vert.qsb</file>
+        <file>shaders/icosphere.frag.qsb</file>
+        <file>shaders/icosphere_overlay.frag.qsb</file>
+        <file>shaders/icosphere_grid.frag.qsb</file>
+        <file>shaders/icosphere_graticule.frag.qsb</file>
+        <file>shaders/icosphere_wave.vert.qsb</file>
+        <file>shaders/icosphere_wave.frag.qsb</file>
+        <file>shaders/wave_init.comp.qsb</file>
+        <file>shaders/wave_stage1.comp.qsb</file>
+        <file>shaders/wave_stage2.comp.qsb</file>
+        <file>shaders/wave_nonlinear_stage1.comp.qsb</file>
+        <file>shaders/wave_nonlinear_stage2.comp.qsb</file>
+        <file>shaders/wave_source.comp.qsb</file>
+        <file>shaders/wave_coriolis.comp.qsb</file>
+        <file>shaders/wave_mareographs.comp.qsb</file>
+        <file>shaders/wave_pack.comp.qsb</file>
+        <file>shaders/wave_snapshot_reduce.comp.qsb</file>
+    </qresource>
+</RCC>

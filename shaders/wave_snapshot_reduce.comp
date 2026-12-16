@@ -1,0 +1,53 @@
+#version 440
+
+layout(local_size_x = 128, local_size_y = 1, local_size_z = 1) in;
+
+layout(std140, binding = 0) uniform SnapshotParams {
+    uvec4 routing;
+};
+
+layout(std430, binding = 1) readonly buffer StateBuffer {
+    vec4 state[];
+};
+layout(std430, binding = 2) readonly buffer GlobalToCompactBuffer {
+    uint globalToCompact[];
+};
+layout(r32f, binding = 3) writeonly uniform image2D snapshotImage;
+
+const uint invalidCell = 0xffffffffu;
+
+uint workIndex()
+{
+    uint groupIndex = gl_WorkGroupID.y * routing.y + gl_WorkGroupID.x;
+    return groupIndex * gl_WorkGroupSize.x + gl_LocalInvocationID.x;
+}
+
+void main()
+{
+    const uint visualCell = workIndex();
+    if (visualCell >= routing.x)
+        return;
+
+    const uint shift = min(routing.w, 4u);
+    const uint childCount = 1u << shift;
+    const uint firstChild = visualCell << shift;
+    float selected = 0.0;
+    bool hasWater = false;
+    for (uint child = 0u; child < 16u; ++child) {
+        if (child >= childCount)
+            break;
+        const uint compactCell = globalToCompact[firstChild + child];
+        if (compactCell == invalidCell)
+            continue;
+        const float candidate = state[compactCell].x;
+        if (!hasWater || abs(candidate) > abs(selected))
+            selected = candidate;
+        hasWater = true;
+    }
+
+    const ivec2 coordinate = ivec2(int(visualCell % routing.z),
+                                   int(visualCell / routing.z));
+    imageStore(snapshotImage,
+               coordinate,
+               vec4(hasWater ? selected : 3.402823e+38, 0.0, 0.0, 0.0));
+}

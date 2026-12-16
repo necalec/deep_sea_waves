@@ -1,0 +1,8 @@
+/build/
+/vcpkg_installed/
+/*.pro.user*
+/data/
+.qmake.stash
+*.dll
+*.exe
+*.o

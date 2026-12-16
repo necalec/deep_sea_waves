@@ -1,0 +1,22 @@
+{
+  "name": "deep-sea-waves",
+  "version-string": "0.0.1",
+  "license": "MIT",
+  "dependencies": [
+    {
+      "name": "hdf5",
+      "default-features": false,
+      "features": [
+        "hl",
+        "zlib"
+      ]
+    },
+    {
+      "name": "netcdf-c",
+      "default-features": false,
+      "features": [
+        "netcdf-4"
+      ]
+    }
+  ]
+}

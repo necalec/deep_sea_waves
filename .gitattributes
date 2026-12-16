@@ -1,0 +1,5 @@
+* text=auto eol=lf
+
+*.qsb binary
+*.ico binary
+*.png binary

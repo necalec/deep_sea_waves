@@ -1,0 +1,53 @@
+#version 440
+
+layout(local_size_x = 128, local_size_y = 1, local_size_z = 1) in;
+
+layout(std140, binding = 0) uniform Params {
+    uvec4 counts;
+    vec4 physics;
+    vec4 source;
+    vec4 sourceShape;
+    uvec4 routing;
+};
+
+struct CellGpu {
+    uvec4 neighboursAndFlags;
+    vec4 centerAndDepth;
+};
+
+layout(std430, binding = 1) readonly buffer GeometryBuffer {
+    CellGpu cells[];
+};
+layout(std430, binding = 2) buffer StateBuffer {
+    vec4 state[];
+};
+layout(std430, binding = 3) readonly buffer ActiveCellBuffer {
+    uint activeCells[];
+};
+
+uint cellIndex()
+{
+    uint groupIndex = gl_WorkGroupID.y * counts.y + gl_WorkGroupID.x;
+    return groupIndex * gl_WorkGroupSize.x + gl_LocalInvocationID.x;
+}
+
+void main()
+{
+    uint workIndex = cellIndex();
+    if (workIndex >= routing.y)
+        return;
+    uint index = activeCells[workIndex];
+
+    vec3 surfaceNormal = cells[index].centerAndDepth.xyz;
+    vec3 flux = state[index].yzw;
+    flux -= surfaceNormal * dot(flux, surfaceNormal);
+
+    float coriolisParameter = 2.0 * sourceShape.z * surfaceNormal.y;
+    float angle = 0.5 * physics.x * coriolisParameter;
+    float cosine = cos(angle);
+    float sine = sin(angle);
+    vec3 rotated = flux * cosine
+                 + cross(surfaceNormal, flux) * sine;
+    rotated -= surfaceNormal * dot(rotated, surfaceNormal);
+    state[index].yzw = rotated;
+}
