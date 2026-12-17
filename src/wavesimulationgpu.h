@@ -324,6 +324,7 @@ private:
     std::uint64_t gpuMareographRevision_ = 0;
     std::uint64_t mareographReadbackGeneration_ = 0;
     bool mareographSampleDue_ = false;
+    bool uiReadbackSinceMareograph_ = false;
     std::uint64_t fieldSnapshotReadbackGeneration_ = 0;
     std::uint32_t snapshotCaptureIntervalSeconds_ = 0;
     double nextSnapshotTimeSeconds_ = 0.0;

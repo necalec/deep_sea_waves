@@ -1515,9 +1515,8 @@ void WaveSimulationGpu::recordBeforeGraphics(
         stepEndSeconds = stepStartSeconds;
         effectiveTimeStepSeconds = 0.0f;
     }
-    const bool waitingForMareograph = mareographSampleDue_;
     if (running_ && (fieldSnapshotDue_ || fieldSnapshotTransferPending
-                     || waitingForMareograph)) {
+                     || mareographSampleDue_)) {
         stepEndSeconds = stepStartSeconds;
         effectiveTimeStepSeconds = 0.0f;
     }
@@ -1891,6 +1890,8 @@ void WaveSimulationGpu::recordBeforeGraphics(
         && (displaySampleReadbackRequested_
             || (displayPackExpectedThisFrame && running_
                 && packedFramesSinceDisplaySampleReadback_ == 0U));
+    const bool prioritizeStatistics = fieldStatisticsReadbackDue
+                                      && forceFieldStatisticsReadback_;
     if (fieldStatisticsReadbackDue && displaySampleReadbackDue) {
         forceFieldStatisticsReadback_ = true;
     }
@@ -1916,7 +1917,7 @@ void WaveSimulationGpu::recordBeforeGraphics(
             && fieldSnapshotReadbackState_->pending);
     if (mareographSampleDue_ && mareographResourcesReady
         && !otherReadbackPending
-        && (!reserveReadbackForUi || waitingForMareograph)
+        && (!reserveReadbackForUi || uiReadbackSinceMareograph_)
         && !snapshotPackThisFrame
         && mareographReadbackState_
         && resources_->mareographSampleTexture) {
@@ -1984,6 +1985,7 @@ void WaveSimulationGpu::recordBeforeGraphics(
                 result.get());
             commandBuffer->resourceUpdate(mareographUpdates);
             mareographReadbackScheduled = true;
+            uiReadbackSinceMareograph_ = false;
             mareographSampleDue_ = false;
         }
     }
@@ -2153,7 +2155,7 @@ void WaveSimulationGpu::recordBeforeGraphics(
         if (readbackDue && !state.pending && !maximumTransferPending
             && !(fieldSnapshotReadbackState_
                  && fieldSnapshotReadbackState_->pending)
-            && !displaySampleReadbackDue
+            && (!displaySampleReadbackDue || prioritizeStatistics)
             && !(displaySampleReadbackState_
                  && displaySampleReadbackState_->pending)
             && !mareographReadbackScheduled
@@ -2200,6 +2202,7 @@ void WaveSimulationGpu::recordBeforeGraphics(
                 fieldStatisticsReadbackBytes,
                 result.get());
             commandBuffer->resourceUpdate(readbackUpdates);
+            uiReadbackSinceMareograph_ = true;
             if (forcedRefresh)
                 forceFieldStatisticsReadback_ = false;
         }
@@ -2301,6 +2304,7 @@ void WaveSimulationGpu::recordBeforeGraphics(
                     resources_->displaySampleTexture.get()),
                 result.get());
             commandBuffer->resourceUpdate(sampleUpdates);
+            uiReadbackSinceMareograph_ = true;
             displaySampleReadbackRequested_ = false;
         } else if (readbackDue) {
             displaySampleReadbackRequested_ = true;
@@ -3174,6 +3178,7 @@ void WaveSimulationGpu::releaseDisplaySampleReadback()
 void WaveSimulationGpu::resetMareographReadback()
 {
     ++mareographReadbackGeneration_;
+    uiReadbackSinceMareograph_ = false;
     if (mareographReadbackState_)
         mareographReadbackState_->generation = mareographReadbackGeneration_;
 
