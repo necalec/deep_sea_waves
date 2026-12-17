@@ -108,6 +108,7 @@ OTHER_FILES += \
         shaders/icosphere_wave.vert \
         shaders/icosphere_wave.frag \
         shaders/wave_init.comp \
+        shaders/wave_flux.glsl \
         shaders/wave_stage1.comp \
         shaders/wave_stage2.comp \
         shaders/wave_nonlinear_stage1.comp \

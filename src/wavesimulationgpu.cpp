@@ -26,7 +26,7 @@ constexpr quint32 fieldStatisticsBufferBytes = 4U * sizeof(std::uint32_t);
 constexpr quint32 fieldStatisticsReadbackBytes = 2U * sizeof(std::uint32_t);
 constexpr std::uint32_t fieldStatisticsReadbackPeriod = 6U;
 constexpr std::uint32_t displaySampleReadbackPeriod = 2U;
-constexpr std::size_t mareographReadbackSlotCount = 1U;
+constexpr std::size_t mareographReadbackSlotCount = 3U;
 
 struct alignas(16) SourceGpu
 {
@@ -102,6 +102,19 @@ globe::Vec3 cross(const globe::Vec3 &first,
 double length(const globe::Vec3 &value) noexcept
 {
     return std::sqrt(dot(value, value));
+}
+
+std::uint32_t packEdgeNormal(const globe::Vec3 &normal)
+{
+    const double scale = std::abs(normal.x) + std::abs(normal.y) + std::abs(normal.z);
+    const double x = normal.x / scale;
+    const double y = normal.y / scale;
+    const auto quantize = [](double value) {
+        return static_cast<std::uint32_t>(std::lround((value + 1.0) * 32767.5));
+    };
+    const double u = normal.z < 0.0 ? std::copysign(1.0 - std::abs(y), x) : x;
+    const double v = normal.z < 0.0 ? std::copysign(1.0 - std::abs(x), y) : y;
+    return quantize(u) | (quantize(v) << 16U);
 }
 
 double sphericalTriangleAreaSteradians(const globe::Vec3 &first,
@@ -601,7 +614,17 @@ std::shared_ptr<const Upload> buildUpload(
             &third,
         };
         std::array<std::uint32_t, 3> quantizedMetrics{};
+        auto &packedMetrics = upload->edgeMetrics[compactIndex];
         for (std::size_t edge = 0; edge < cell.neighbours.size(); ++edge) {
+            const auto next = (edge + 1U) % vertices.size();
+            const bool ordered = cell.vertices[edge] < cell.vertices[next];
+            const auto normal = cross(*vertices[ordered ? edge : next],
+                                      *vertices[ordered ? next : edge]);
+            if (!(length(normal) > 0.0))
+                return {};
+            packedMetrics.normals[edge] = packEdgeNormal(normal);
+            if (dot(normal, center) > 0.0)
+                packedMetrics.packed[1] |= 1U << (16U + edge);
             const double edgeAngle = centralAngle(
                 *vertices[edge], *vertices[(edge + 1U) % vertices.size()]);
             const double metric = areaSteradians > 1.0e-15
@@ -620,11 +643,9 @@ std::shared_ptr<const Upload> buildUpload(
                            static_cast<long long>(
                                maximumPackedEdgeMetric)));
         }
-        EdgeMetricsGpu &packedMetrics =
-            upload->edgeMetrics[compactIndex];
         packedMetrics.packed[0] = quantizedMetrics[0]
                                   | (quantizedMetrics[1] << 16U);
-        packedMetrics.packed[1] = quantizedMetrics[2];
+        packedMetrics.packed[1] |= quantizedMetrics[2];
         upload->cells[compactIndex] = gpuCell;
     }
 
@@ -1494,7 +1515,8 @@ void WaveSimulationGpu::recordBeforeGraphics(
         stepEndSeconds = stepStartSeconds;
         effectiveTimeStepSeconds = 0.0f;
     }
-    if (running_ && (fieldSnapshotDue_ || fieldSnapshotTransferPending)) {
+    if (running_ && (fieldSnapshotDue_ || fieldSnapshotTransferPending
+                     || mareographSampleDue_)) {
         stepEndSeconds = stepStartSeconds;
         effectiveTimeStepSeconds = 0.0f;
     }
@@ -1871,30 +1893,7 @@ void WaveSimulationGpu::recordBeforeGraphics(
     if (fieldStatisticsReadbackDue && displaySampleReadbackDue) {
         forceFieldStatisticsReadback_ = true;
     }
-    const bool reserveReadbackForUi =
-        fieldStatisticsReadbackDue || displaySampleReadbackDue;
-    const bool mareographTransferPending =
-        mareographReadbackState_
-        && std::any_of(
-            mareographReadbackState_->entries.begin(),
-            mareographReadbackState_->entries.end(),
-            [](const MareographReadbackState::Slot &slot) {
-                return slot.pending;
-            });
-
-    bool mareographReadbackScheduled = false;
-    const bool otherReadbackPending =
-        (readbackState_ && readbackState_->pending)
-        || (displaySampleReadbackState_
-            && displaySampleReadbackState_->pending)
-        || (maximumFieldReadbackState_
-            && maximumFieldReadbackState_->pending)
-        || (fieldSnapshotReadbackState_
-            && fieldSnapshotReadbackState_->pending);
     if (mareographSampleDue_ && mareographResourcesReady
-        && !otherReadbackPending
-        && !reserveReadbackForUi
-        && !snapshotPackThisFrame
         && mareographReadbackState_
         && resources_->mareographSampleTexture) {
         auto &readbackEntries = mareographReadbackState_->entries;
@@ -1960,7 +1959,6 @@ void WaveSimulationGpu::recordBeforeGraphics(
                     resources_->mareographSampleTexture.get()),
                 result.get());
             commandBuffer->resourceUpdate(mareographUpdates);
-            mareographReadbackScheduled = true;
             mareographSampleDue_ = false;
         }
     }
@@ -1999,9 +1997,7 @@ void WaveSimulationGpu::recordBeforeGraphics(
         && !(displaySampleReadbackState_
              && displaySampleReadbackState_->pending)
         && !(maximumFieldReadbackState_
-             && maximumFieldReadbackState_->pending)
-        && !mareographReadbackScheduled
-        && !mareographTransferPending) {
+             && maximumFieldReadbackState_->pending)) {
         FieldSnapshotReadbackState &state = *fieldSnapshotReadbackState_;
         if (state.result) {
             state.result->completed = nullptr;
@@ -2132,9 +2128,7 @@ void WaveSimulationGpu::recordBeforeGraphics(
                  && fieldSnapshotReadbackState_->pending)
             && !displaySampleReadbackDue
             && !(displaySampleReadbackState_
-                 && displaySampleReadbackState_->pending)
-            && !mareographReadbackScheduled
-            && !mareographTransferPending) {
+                 && displaySampleReadbackState_->pending)) {
             const bool forcedRefresh = forcedReadback;
             const std::shared_ptr<ReadbackState> sharedState = readbackState_;
             const std::uint64_t generation = fieldStatisticsGeneration_;
@@ -2211,9 +2205,7 @@ void WaveSimulationGpu::recordBeforeGraphics(
             && !(readbackState_ && readbackState_->pending)
             && !maximumTransferPending
             && !(fieldSnapshotReadbackState_
-                 && fieldSnapshotReadbackState_->pending)
-            && !mareographReadbackScheduled
-            && !mareographTransferPending) {
+                 && fieldSnapshotReadbackState_->pending)) {
             const std::shared_ptr<DisplaySampleReadbackState> sharedState =
                 displaySampleReadbackState_;
             const std::uint64_t generation = displaySampleGeneration_;

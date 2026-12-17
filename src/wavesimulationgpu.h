@@ -42,11 +42,12 @@ struct alignas(16) CellGpu
 struct EdgeMetricsGpu
 {
     std::array<std::uint32_t, 2> packed{};
+    std::array<std::uint32_t, 3> normals{};
 };
 
 static_assert(sizeof(CellGpu) == 32);
 static_assert(alignof(CellGpu) == 16);
-static_assert(sizeof(EdgeMetricsGpu) == 8);
+static_assert(sizeof(EdgeMetricsGpu) == 20);
 
 enum CellFlag : std::uint32_t
 {

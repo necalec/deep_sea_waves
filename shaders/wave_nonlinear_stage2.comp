@@ -1,4 +1,5 @@
 #version 440
+#extension GL_GOOGLE_include_directive : require
 
 layout(local_size_x = 128, local_size_y = 1, local_size_z = 1) in;
 
@@ -32,101 +33,12 @@ layout(std430, binding = 5) readonly buffer ActiveCellBuffer {
     uint activeCells[];
 };
 layout(std430, binding = 6) readonly buffer EdgeMetricBuffer {
-    uvec2 packedEdgeMetrics[];
+    uint edgeData[];
 };
 
-float edgeMetric(uint index, uint edge)
-{
-    uint packed = packedEdgeMetrics[index][edge >> 1u];
-    uint quantized = (edge & 1u) == 0u
-        ? packed & 0xffffu
-        : packed >> 16u;
-    return float(quantized) * geometry.x;
-}
-
-uint cellIndex()
-{
-    uint groupIndex = gl_WorkGroupID.y * counts.y + gl_WorkGroupID.x;
-    return groupIndex * gl_WorkGroupSize.x + gl_LocalInvocationID.x;
-}
-
-bool isWet(uint index)
-{
-    return (cells[index].neighboursAndFlags.w & 0x80000000u) != 0u;
-}
-
-vec3 parallelTransport(vec3 vectorValue, vec3 from, vec3 to)
-{
-    float cosine = clamp(dot(from, to), -1.0, 1.0);
-    vec3 axisTimesSine = cross(from, to);
-    float sine = length(axisTimesSine);
-    if (sine < 1.0e-7)
-        return vectorValue - to * dot(vectorValue, to);
-    vec3 axis = axisTimesSine / sine;
-    vec3 rotated = vectorValue * cosine
-                 + cross(axis, vectorValue) * sine
-                 + axis * dot(axis, vectorValue) * (1.0 - cosine);
-    return rotated - to * dot(rotated, to);
-}
-
-vec4 spatialOperator(uint index)
-{
-    CellGpu leftCell = cells[index];
-    vec3 center = leftCell.centerAndDepth.xyz;
-    float stillDepthLeft = leftCell.centerAndDepth.w;
-    vec4 left = stageState[index];
-    left.yzw -= center * dot(left.yzw, center);
-    float minimumDepth = max(sourceShape.w, 1.0e-4);
-    float depthLeft = max(minimumDepth, stillDepthLeft + left.x);
-    vec3 velocityLeft = left.yzw / depthLeft;
-    vec4 result = vec4(0.0);
-
-    for (uint edge = 0u; edge < 3u; ++edge) {
-        uint neighbourIndex = leftCell.neighboursAndFlags[edge];
-        CellGpu rightCell = cells[neighbourIndex];
-        vec3 rightCenter = rightCell.centerAndDepth.xyz;
-        vec3 edgeAxis = cross(center, rightCenter);
-        if (dot(edgeAxis, edgeAxis) < 1.0e-14)
-            continue;
-
-        vec3 normal = normalize(cross(edgeAxis, center));
-        float edgeLengthOverArea = edgeMetric(index, edge);
-
-        vec4 right;
-        float stillDepthRight;
-        if (isWet(neighbourIndex)) {
-            right = stageState[neighbourIndex];
-            right.yzw = parallelTransport(right.yzw, rightCenter, center);
-            stillDepthRight = rightCell.centerAndDepth.w;
-        } else {
-            right = left;
-            right.yzw -= 2.0 * normal * dot(right.yzw, normal);
-            stillDepthRight = stillDepthLeft;
-        }
-
-        float depthRight = max(minimumDepth, stillDepthRight + right.x);
-        vec3 velocityRight = right.yzw / depthRight;
-        float normalVelocityLeft = dot(velocityLeft, normal);
-        float normalVelocityRight = dot(velocityRight, normal);
-        float normalDischargeLeft = dot(left.yzw, normal);
-        float normalDischargeRight = dot(right.yzw, normal);
-        float signalSpeed = max(
-            abs(normalVelocityLeft) + sqrt(physics.y * depthLeft),
-            abs(normalVelocityRight) + sqrt(physics.y * depthRight));
-
-        float massFlux = 0.5 * (normalDischargeLeft
-                              + normalDischargeRight)
-                       - 0.5 * signalSpeed * (right.x - left.x);
-        vec3 momentumFlux = 0.5 * (normalDischargeLeft * velocityLeft
-                                 + normalDischargeRight * velocityRight)
-                          + 0.5 * physics.y * depthLeft
-                                * (right.x - left.x) * normal
-                          - 0.5 * signalSpeed
-                                * (right.yzw - left.yzw);
-        result -= edgeLengthOverArea * vec4(massFlux, momentumFlux);
-    }
-    return result;
-}
+#define INPUT_STATE stageState
+#define NONLINEAR
+#include "wave_flux.glsl"
 
 void main()
 {
