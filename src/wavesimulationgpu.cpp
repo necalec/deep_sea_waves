@@ -26,7 +26,7 @@ constexpr quint32 fieldStatisticsBufferBytes = 4U * sizeof(std::uint32_t);
 constexpr quint32 fieldStatisticsReadbackBytes = 2U * sizeof(std::uint32_t);
 constexpr std::uint32_t fieldStatisticsReadbackPeriod = 6U;
 constexpr std::uint32_t displaySampleReadbackPeriod = 2U;
-constexpr std::size_t mareographReadbackSlotCount = 3U;
+constexpr std::size_t mareographReadbackSlotCount = 1U;
 
 struct alignas(16) SourceGpu
 {
@@ -1515,8 +1515,9 @@ void WaveSimulationGpu::recordBeforeGraphics(
         stepEndSeconds = stepStartSeconds;
         effectiveTimeStepSeconds = 0.0f;
     }
+    const bool waitingForMareograph = mareographSampleDue_;
     if (running_ && (fieldSnapshotDue_ || fieldSnapshotTransferPending
-                     || mareographSampleDue_)) {
+                     || waitingForMareograph)) {
         stepEndSeconds = stepStartSeconds;
         effectiveTimeStepSeconds = 0.0f;
     }
@@ -1893,7 +1894,30 @@ void WaveSimulationGpu::recordBeforeGraphics(
     if (fieldStatisticsReadbackDue && displaySampleReadbackDue) {
         forceFieldStatisticsReadback_ = true;
     }
+    const bool reserveReadbackForUi =
+        fieldStatisticsReadbackDue || displaySampleReadbackDue;
+    const bool mareographTransferPending =
+        mareographReadbackState_
+        && std::any_of(
+            mareographReadbackState_->entries.begin(),
+            mareographReadbackState_->entries.end(),
+            [](const MareographReadbackState::Slot &slot) {
+                return slot.pending;
+            });
+
+    bool mareographReadbackScheduled = false;
+    const bool otherReadbackPending =
+        (readbackState_ && readbackState_->pending)
+        || (displaySampleReadbackState_
+            && displaySampleReadbackState_->pending)
+        || (maximumFieldReadbackState_
+            && maximumFieldReadbackState_->pending)
+        || (fieldSnapshotReadbackState_
+            && fieldSnapshotReadbackState_->pending);
     if (mareographSampleDue_ && mareographResourcesReady
+        && !otherReadbackPending
+        && (!reserveReadbackForUi || waitingForMareograph)
+        && !snapshotPackThisFrame
         && mareographReadbackState_
         && resources_->mareographSampleTexture) {
         auto &readbackEntries = mareographReadbackState_->entries;
@@ -1959,6 +1983,7 @@ void WaveSimulationGpu::recordBeforeGraphics(
                     resources_->mareographSampleTexture.get()),
                 result.get());
             commandBuffer->resourceUpdate(mareographUpdates);
+            mareographReadbackScheduled = true;
             mareographSampleDue_ = false;
         }
     }
@@ -1997,7 +2022,9 @@ void WaveSimulationGpu::recordBeforeGraphics(
         && !(displaySampleReadbackState_
              && displaySampleReadbackState_->pending)
         && !(maximumFieldReadbackState_
-             && maximumFieldReadbackState_->pending)) {
+             && maximumFieldReadbackState_->pending)
+        && !mareographReadbackScheduled
+        && !mareographTransferPending) {
         FieldSnapshotReadbackState &state = *fieldSnapshotReadbackState_;
         if (state.result) {
             state.result->completed = nullptr;
@@ -2128,7 +2155,9 @@ void WaveSimulationGpu::recordBeforeGraphics(
                  && fieldSnapshotReadbackState_->pending)
             && !displaySampleReadbackDue
             && !(displaySampleReadbackState_
-                 && displaySampleReadbackState_->pending)) {
+                 && displaySampleReadbackState_->pending)
+            && !mareographReadbackScheduled
+            && !mareographTransferPending) {
             const bool forcedRefresh = forcedReadback;
             const std::shared_ptr<ReadbackState> sharedState = readbackState_;
             const std::uint64_t generation = fieldStatisticsGeneration_;
@@ -2205,7 +2234,9 @@ void WaveSimulationGpu::recordBeforeGraphics(
             && !(readbackState_ && readbackState_->pending)
             && !maximumTransferPending
             && !(fieldSnapshotReadbackState_
-                 && fieldSnapshotReadbackState_->pending)) {
+                 && fieldSnapshotReadbackState_->pending)
+            && !mareographReadbackScheduled
+            && !mareographTransferPending) {
             const std::shared_ptr<DisplaySampleReadbackState> sharedState =
                 displaySampleReadbackState_;
             const std::uint64_t generation = displaySampleGeneration_;
